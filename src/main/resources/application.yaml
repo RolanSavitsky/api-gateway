@@ -25,3 +25,8 @@ spring:
               uri: ${application.config.order-service-url}
               predicates:
                 - Path=/orders/**
+
+            - id: payment-service
+              uri: ${application.config.payment-service-url}
+              predicates:
+                - Path=/api/payments/**
