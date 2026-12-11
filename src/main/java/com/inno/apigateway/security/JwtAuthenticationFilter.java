@@ -1,7 +1,5 @@
 package com.inno.apigateway.security;
 
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.JwtException;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
@@ -10,6 +8,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.server.reactive.ServerHttpResponse;
+import org.springframework.security.oauth2.jwt.JwtException;
+import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
@@ -29,10 +29,10 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             "/auth/refresh"
     );
 
-    private final JwtService jwtService;
+    private final ReactiveJwtDecoder jwtDecoder;
 
-    public JwtAuthenticationFilter(JwtService jwtService) {
-        this.jwtService = jwtService;
+    public JwtAuthenticationFilter(ReactiveJwtDecoder jwtDecoder) {
+        this.jwtDecoder = jwtDecoder;
     }
 
     @Override
@@ -51,18 +51,10 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
 
         String token = header.substring(BEARER_PREFIX.length());
 
-        try {
-            Claims claims = jwtService.parse(token);
-
-            if (!"access".equals(claims.get("type", String.class))) {
-                return unauthorized(exchange);
-            }
-
-        } catch (JwtException | IllegalArgumentException exception) {
-            return unauthorized(exchange);
-        }
-
-        return chain.filter(exchange);
+        return jwtDecoder.decode(token)
+                .map(jwt -> "access".equals(jwt.getClaimAsString("type")))
+                .onErrorReturn(JwtException.class, false)
+                .flatMap(valid -> valid ? chain.filter(exchange) : unauthorized(exchange));
     }
 
     @Override
