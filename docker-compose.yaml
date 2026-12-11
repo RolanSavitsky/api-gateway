@@ -10,12 +10,14 @@ services:
       USER_SERVICE_URL: ${USER_SERVICE_URL:?Set USER_SERVICE_URL}
       AUTH_SERVICE_URL: ${AUTH_SERVICE_URL:?Set AUTH_SERVICE_URL}
       ORDER_SERVICE_URL: ${ORDER_SERVICE_URL:?Set ORDER_SERVICE_URL}
+      PAYMENT_SERVICE_URL: ${PAYMENT_SERVICE_URL:?Set PAYMENT_SERVICE_URL}
       AUTH_JWKS_URI: ${AUTH_JWKS_URI:?Set AUTH_JWKS_URI}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:?Set INTERNAL_API_KEY}
     depends_on:
       - user-service
       - auth-service
       - order-service
+      - payment-service
     networks:
       - gateway-net
 
@@ -84,12 +86,81 @@ services:
       USER_SERVICE_URL: ${USER_SERVICE_URL:?Set USER_SERVICE_URL}
       AUTH_JWKS_URI: ${AUTH_JWKS_URI:?Set AUTH_JWKS_URI}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:?Set INTERNAL_API_KEY}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?Set KAFKA_BOOTSTRAP_SERVERS}
     depends_on:
       order-db:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
     networks:
       gateway-net:
       order-net:
+      kafka-net:
+
+  payment-service:
+    build:
+      context: ../payment-service
+    container_name: payment-service-app
+    ports:
+      - "8083:8083"
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      MONGODB_URI: ${MONGODB_URI:?Set MONGODB_URI}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?Set KAFKA_BOOTSTRAP_SERVERS}
+      AUTH_JWKS_URI: ${AUTH_JWKS_URI:?Set AUTH_JWKS_URI}
+      RANDOM_API_URL: ${RANDOM_API_URL:?Set RANDOM_API_URL}
+    depends_on:
+      payment-db:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      gateway-net:
+      payment-net:
+      kafka-net:
+
+  payment-db:
+    image: mongo:7
+    container_name: payment-db
+    ports:
+      - "27017:27017"
+    volumes:
+      - payment_mongo_data:/data/db
+    healthcheck:
+      test: [ "CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')" ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - payment-net
+
+  kafka:
+    image: apache/kafka:3.8.0
+    container_name: kafka
+    ports:
+      - "29092:29092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:29092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    healthcheck:
+      test: [ "CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1" ]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+    networks:
+      - kafka-net
 
   user-db:
     image: postgres:15-alpine
@@ -169,8 +240,11 @@ networks:
   user-net:
   auth-net:
   order-net:
+  payment-net:
+  kafka-net:
 
 volumes:
   users_postgres_data:
   auth_postgres_data:
   order_postgres_data:
+  payment_mongo_data:
